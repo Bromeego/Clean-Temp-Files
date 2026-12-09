@@ -25,7 +25,7 @@ At the end of every run (normal or `-WhatIf`) the script shows how much space ea
 
 v3.1:
 
-* Temp folders now keep items changed in the last day (`-TempAgeDays`), so running installers and services are not disrupted
+* Temp folders now keep files changed in the last day (`-TempAgeDays`), so running installers and services are not disrupted. Ages are checked file by file inside sub-folders, so a busy folder (such as a remote desktop session's `Temp\1`) is kept while the old files inside it are still removed; folders left empty are removed
 * `desktop.ini` files are kept (they set the icon and name of folders such as Downloads)
 * Fixed wildcard paths (e.g. Firefox `Profiles\*\cache2`, Dropbox) deleting the matched folders themselves instead of only their contents
 * Added SYSTEM and service account temp folders

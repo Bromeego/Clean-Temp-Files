@@ -356,9 +356,50 @@ function Remove-ItemTracked {
     }
 }
 
+function Remove-AgedFolderItems {
+    # Removes files last changed before $OlderThan anywhere under $Directory, then removes
+    # sub-folders that are left empty. A busy sub-folder (e.g. a remote desktop session's
+    # Temp\1) is kept, but old files inside it are still cleaned.
+    param (
+        [Parameter(Mandatory = $true)]
+        [System.IO.DirectoryInfo]$Directory,
+
+        [Parameter(Mandatory = $true)]
+        [datetime]$OlderThan
+    )
+
+    foreach ($Child in @(Get-ChildItem -LiteralPath $Directory.FullName -Force -ErrorAction SilentlyContinue)) {
+        $IsLink = ($Child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0
+
+        if ($Child -is [System.IO.DirectoryInfo] -and -not $IsLink) {
+            # Note the folder's date before its contents change it.
+            $FolderWasOld = $Child.LastWriteTime -lt $OlderThan
+
+            Remove-AgedFolderItems -Directory $Child -OlderThan $OlderThan
+
+            # Remove the folder only if it was already old and is now empty. Delete() is not
+            # recursive, so anything created in the meantime keeps the folder.
+            if ($FolderWasOld -and -not $WhatIfPreference -and
+                @(Get-ChildItem -LiteralPath $Child.FullName -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+                try {
+                    $Child.Delete()
+                }
+                catch {
+                    Write-Verbose "Could not remove empty folder $($Child.FullName): $($_.Exception.Message)"
+                }
+            }
+        }
+        elseif ($Child.LastWriteTime -lt $OlderThan) {
+            # Files, and links (which Remove-ItemTracked removes as links only).
+            $Child | Remove-ItemTracked
+        }
+    }
+}
+
 function Remove-FolderContents {
     # Empties a folder but keeps the folder itself. $Path may contain wildcards.
-    # With -OlderThan, only items (files or whole sub-folders) last changed before that date are removed.
+    # With -OlderThan, only files last changed before that date are removed (at any depth),
+    # plus any sub-folders left empty.
     param (
         [Parameter(Mandatory = $true)]
         [string]$Path,
@@ -372,15 +413,18 @@ function Remove-FolderContents {
 
     # Resolve wildcards first: Get-ChildItem on a wildcard path returns the matching folders
     # themselves, not their contents, which would delete the folders (e.g. a service's Temp folder).
-    $Items = @(Resolve-Path -Path $Path -ErrorAction SilentlyContinue |
+    $Folders = @(Resolve-Path -Path $Path -ErrorAction SilentlyContinue |
             Where-Object { Test-Path -LiteralPath $_.ProviderPath -PathType Container } |
-                ForEach-Object { Get-ChildItem -LiteralPath $_.ProviderPath -Force -ErrorAction SilentlyContinue })
+                ForEach-Object { Get-Item -LiteralPath $_.ProviderPath -Force -ErrorAction SilentlyContinue })
 
-    if ($PSBoundParameters.ContainsKey('OlderThan')) {
-        $Items = @($Items | Where-Object { $_.LastWriteTime -lt $OlderThan })
+    foreach ($Folder in $Folders) {
+        if ($PSBoundParameters.ContainsKey('OlderThan')) {
+            Remove-AgedFolderItems -Directory $Folder -OlderThan $OlderThan
+        }
+        else {
+            @(Get-ChildItem -LiteralPath $Folder.FullName -Force -ErrorAction SilentlyContinue) | Remove-ItemTracked
+        }
     }
-
-    $Items | Remove-ItemTracked
 }
 
 function Remove-OldFiles {
